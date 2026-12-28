@@ -280,10 +280,6 @@ body.rental-picker-lock {
   cursor: not-allowed;
 }
 
-.rental-picker-calendar .flatpickr-day.rental-day-closed:not(.selected):not(.inRange) {
-  color: #c4c4c4;
-}
-
 .rental-picker-cal__notice {
   color: #b42318;
   font-size: 13px;

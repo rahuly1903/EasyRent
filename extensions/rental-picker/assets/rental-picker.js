@@ -244,10 +244,6 @@
         onYearChange: (_d, _s, fp) => labelMonths(fp),
         onDayCreate: (_dObj, _dStr, _fp, dayElem) => {
           if (isStartBlocked(dayElem.dateObj)) dayElem.title = msgOverlap;
-          else if (isClosedStart(dayElem.dateObj)) {
-            dayElem.classList.add("rental-day-closed");
-            dayElem.title = weekdayMessage();
-          }
           applyRangeClass(dayElem);
         },
         onChange: (dates, _s, fp) => {
