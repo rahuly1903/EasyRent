@@ -73,6 +73,9 @@ type = "variant_reference"
 name = "Security deposit variant"
 access.admin = "merchant_read"
 
+[network_access]
+allowed_sources = []
+
 [auth]
 redirect_urls = [ "https://easyrent.up.railway.app/api/auth" ]
 
