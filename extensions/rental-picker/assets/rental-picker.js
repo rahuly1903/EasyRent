@@ -50,7 +50,7 @@
     const msgUnavailable = root.getAttribute("data-msg-unavailable") || "Grey dates are unavailable because they overlap an existing booking.";
     const msgAvailable = root.getAttribute("data-msg-available") || "All dates available";
     const msgOverlap = root.getAttribute("data-msg-overlap") || "This rental includes a date that is not available. Choose another start date.";
-    const msgWeekday = root.getAttribute("data-msg-weekday") || "{{days}} not available for delivery. Select another day.";
+    const msgWeekday = root.getAttribute("data-msg-weekday") || "We don't deliver on {{days}}. Please pick another start date.";
     const msgAvailError = root.getAttribute("data-msg-availability-error") || "Could not check availability. Try again.";
     const msgDuration = root.getAttribute("data-msg-duration") || "Duration";
     const msgClear = root.getAttribute("data-msg-clear") || "Clear";
@@ -351,13 +351,13 @@
 
     function weekdayMessage() {
       const lang = document.documentElement.lang || undefined;
-      // Monday first, so the weekend reads "Saturday and Sunday". 2024-01-01 was a Monday.
+      // Monday first, so the weekend reads "Saturday or Sunday". 2024-01-01 was a Monday.
       const names = [1, 2, 3, 4, 5, 6, 0]
         .filter((day) => !settings.weekdays[SETTINGS_WEEKDAYS[day]].start)
         .map((day) => new Date(2024, 0, day || 7).toLocaleDateString(lang, { weekday: "long" }));
       let days = names.join(", ");
       try {
-        days = new Intl.ListFormat(lang, { type: "conjunction" }).format(names);
+        days = new Intl.ListFormat(lang, { type: "disjunction" }).format(names);
       } catch {
         // Older browsers keep the comma list.
       }

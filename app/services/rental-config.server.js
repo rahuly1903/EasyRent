@@ -508,7 +508,11 @@ async function writeMetafieldsForRows(admin, rows) {
     }));
     const data = await adminGraphql(admin, SET_METAFIELDS, { metafields });
     const errors = data?.metafieldsSet?.userErrors || [];
-    if (errors.length) throw new Error(errors.map((error) => error.message).join("; "));
+    if (errors.length) {
+      const failure = new Error(errors.map((error) => error.message).join("; "));
+      failure.rejected = true;
+      throw failure;
+    }
   }
 }
 
@@ -531,21 +535,24 @@ export async function syncPendingMetafields(admin, shopId) {
       if (!rows.length) break;
       let written = rows;
       try {
-        await writeMetafieldsForRows(admin, rows.map(metafieldRow));
+        await writeWithRetry(admin, rows.map(metafieldRow));
       } catch (error) {
+        // Shopify is still unreachable after the retries. The next app visit continues from here.
+        if (!error.rejected) throw error;
         // One bad product rejects the whole batch, so retry them one at a time.
         console.warn("[metafield sync] batch failed, retrying one by one", error);
         written = [];
         for (const row of rows) {
           try {
-            await writeMetafieldsForRows(admin, [metafieldRow(row)]);
+            await writeWithRetry(admin, [metafieldRow(row)]);
             written.push(row);
           } catch (rowError) {
+            if (!rowError.rejected) throw rowError;
             failed.push(row.id);
             console.error(`[metafield sync] ${row.productId} failed`, rowError);
           }
         }
-        if (!written.length) break;
+        if (!written.length) continue;
       }
       // Match updatedAt so a save made during the write stays pending, and keep it unchanged for sorting.
       const cleared = await prisma.$transaction(
@@ -565,6 +572,18 @@ export async function syncPendingMetafields(admin, shopId) {
     console.log(`[metafield sync] updated ${synced} product(s), ${failed.length} failed`);
   }
   return { synced, failed: failed.length };
+}
+
+// Rate limits and network errors pass, so wait and try again. A rejected value will not.
+async function writeWithRetry(admin, rows) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await writeMetafieldsForRows(admin, rows);
+    } catch (error) {
+      if (error.rejected || attempt >= 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
+    }
+  }
 }
 
 function metafieldRow(row) {
