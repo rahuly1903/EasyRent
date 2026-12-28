@@ -50,6 +50,7 @@
     const msgUnavailable = root.getAttribute("data-msg-unavailable") || "Grey dates are unavailable because they overlap an existing booking.";
     const msgAvailable = root.getAttribute("data-msg-available") || "All dates available";
     const msgOverlap = root.getAttribute("data-msg-overlap") || "This rental includes a date that is not available. Choose another start date.";
+    const msgWeekday = root.getAttribute("data-msg-weekday") || "{{days}} not available for delivery. Select another day.";
     const msgAvailError = root.getAttribute("data-msg-availability-error") || "Could not check availability. Try again.";
     const msgDuration = root.getAttribute("data-msg-duration") || "Duration";
     const msgClear = root.getAttribute("data-msg-clear") || "Clear";
@@ -73,6 +74,7 @@
       bufferAfter: 0,
       availabilityError: false,
       clearedOverlap: false,
+      closedWeekday: false,
     };
 
     const flatpickr = await flatpickrReady;
@@ -146,6 +148,13 @@
         bar.querySelector("[data-rental-cal-close]").addEventListener("click", () => fp.close());
       }
 
+      const notice = document.createElement("p");
+      notice.className = "rental-picker-cal__notice";
+      notice.setAttribute("data-rental-cal-notice", "");
+      notice.setAttribute("role", "alert");
+      notice.hidden = true;
+      cal.appendChild(notice);
+
       const footer = document.createElement("div");
       footer.className = "rental-picker-cal__footer";
       footer.setAttribute("data-rental-cal-footer", "");
@@ -165,6 +174,7 @@
         state.end = null;
         state.dates = [];
         state.clearedOverlap = false;
+        state.closedWeekday = false;
         validate();
       });
       footer.querySelector("[data-rental-cal-save]").addEventListener("click", () => fp.close());
@@ -234,9 +244,18 @@
         onYearChange: (_d, _s, fp) => labelMonths(fp),
         onDayCreate: (_dObj, _dStr, _fp, dayElem) => {
           if (isStartBlocked(dayElem.dateObj)) dayElem.title = msgOverlap;
+          else if (isClosedStart(dayElem.dateObj)) {
+            dayElem.classList.add("rental-day-closed");
+            dayElem.title = weekdayMessage();
+          }
           applyRangeClass(dayElem);
         },
-        onChange: (dates) => {
+        onChange: (dates, _s, fp) => {
+          state.closedWeekday = settings.bookingType === "single" && isClosedStart(dates[0]);
+          if (state.closedWeekday) {
+            fp.clear(false);
+            dates = [];
+          }
           applyPickedDates(dates);
           state.clearedOverlap = false;
           validate();
@@ -325,6 +344,26 @@
       return flags[role] !== false;
     }
 
+    // Closed weekdays stay clickable so the customer sees why the day is refused.
+    function isClosedStart(date) {
+      return !!date && !weekdayAllowed(date, "start");
+    }
+
+    function weekdayMessage() {
+      const lang = document.documentElement.lang || undefined;
+      // Monday first, so the weekend reads "Saturday and Sunday". 2024-01-01 was a Monday.
+      const names = [1, 2, 3, 4, 5, 6, 0]
+        .filter((day) => !settings.weekdays[SETTINGS_WEEKDAYS[day]].start)
+        .map((day) => new Date(2024, 0, day || 7).toLocaleDateString(lang, { weekday: "long" }));
+      let days = names.join(", ");
+      try {
+        days = new Intl.ListFormat(lang, { type: "conjunction" }).format(names);
+      } catch {
+        // Older browsers keep the comma list.
+      }
+      return msgWeekday.replace("{{days}}", days);
+    }
+
     function isBlockedDate(date) {
       return settings.blockDates.has(ymd(date));
     }
@@ -367,7 +406,7 @@
           windowOverlapsBlocked(date, 1, state.ranges, state.bufferBefore, state.bufferAfter)
         );
       }
-      return isBlockedDate(date) || !weekdayAllowed(date, "start") || isStartBlocked(date);
+      return isBlockedDate(date) || isStartBlocked(date);
     }
 
     function selectionInvalid() {
@@ -444,6 +483,13 @@
         if (!el) return;
         el.classList.toggle("is-error", on);
       });
+    }
+
+    function showCalendarNotice(message) {
+      const notice = picker?.calendarContainer?.querySelector("[data-rental-cal-notice]");
+      if (!notice) return;
+      notice.textContent = message;
+      notice.hidden = !message;
     }
 
     function showError(message) {
@@ -540,7 +586,9 @@
           endDisplay.textContent = state.end ? ymd(state.end) : "—";
         }
       }
-      if (overlapping || state.clearedOverlap) showError(msgOverlap);
+      showCalendarNotice(state.closedWeekday ? weekdayMessage() : "");
+      if (state.closedWeekday) showError(weekdayMessage());
+      else if (overlapping || state.clearedOverlap) showError(msgOverlap);
       else if (state.availabilityError) showError(msgAvailError);
       else showError("");
     }
@@ -672,8 +720,9 @@
     const incoming = source.weekdays && typeof source.weekdays === "object" ? source.weekdays : {};
     const weekdays = {};
     for (const key of SETTINGS_WEEKDAYS) {
-      const day = incoming[key] || {};
-      weekdays[key] = { start: day.start !== false, end: day.end !== false };
+      const start = incoming[key]?.start;
+      const openByDefault = key !== "saturday" && key !== "sunday";
+      weekdays[key] = { start: typeof start === "boolean" ? start : openByDefault };
     }
     const blockDates = new Set();
     const list = Array.isArray(source.blockDates) ? source.blockDates : [];

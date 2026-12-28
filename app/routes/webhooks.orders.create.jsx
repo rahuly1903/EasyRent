@@ -50,13 +50,15 @@ export const action = async ({ request }) => {
       return new Response();
     }
 
-    await createBookingsFromOrder({
+    const result = await createBookingsFromOrder({
       shopId: shopRow.id,
       order,
       topic,
       admin,
       shopDomain: shop,
     });
+    // Shopify sends the order again after an error. Bookings already saved are not duplicated.
+    if (result.failed) return new Response("Booking could not be saved", { status: 500 });
     return new Response();
   } catch (e) {
     console.error(`[webhook ${topic}] failed`, e);

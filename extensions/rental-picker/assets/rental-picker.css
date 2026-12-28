@@ -280,6 +280,23 @@ body.rental-picker-lock {
   cursor: not-allowed;
 }
 
+.rental-picker-calendar .flatpickr-day.rental-day-closed:not(.selected):not(.inRange) {
+  color: #c4c4c4;
+}
+
+.rental-picker-cal__notice {
+  color: #b42318;
+  font-size: 13px;
+  line-height: 1.4;
+  margin: 0;
+  padding: 12px 4px 0;
+  text-align: left;
+}
+
+.rental-picker-cal__notice[hidden] {
+  display: none;
+}
+
 .rental-picker-calendar .flatpickr-day.inRange,
 .rental-picker-calendar .flatpickr-day.prevMonthDay.inRange,
 .rental-picker-calendar .flatpickr-day.nextMonthDay.inRange,

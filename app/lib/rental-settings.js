@@ -18,8 +18,11 @@ export const WEEKDAY_LABELS = {
   saturday: "Saturday",
 };
 
+// No deliveries on weekends unless the merchant turns those days on.
+const CLOSED_BY_DEFAULT = new Set(["saturday", "sunday"]);
+
 export function defaultWeekdays() {
-  return Object.fromEntries(WEEKDAY_KEYS.map((key) => [key, { start: true, end: true }]));
+  return Object.fromEntries(WEEKDAY_KEYS.map((key) => [key, { start: !CLOSED_BY_DEFAULT.has(key) }]));
 }
 
 export function defaultRentalSettings() {
@@ -104,11 +107,8 @@ function normalizeWeekdays(value) {
   const source = value && typeof value === "object" ? value : {};
   const weekdays = {};
   for (const key of WEEKDAY_KEYS) {
-    const day = source[key] || {};
-    weekdays[key] = {
-      start: day.start !== false,
-      end: day.end !== false,
-    };
+    const start = source[key]?.start;
+    weekdays[key] = { start: typeof start === "boolean" ? start : !CLOSED_BY_DEFAULT.has(key) };
   }
   return weekdays;
 }

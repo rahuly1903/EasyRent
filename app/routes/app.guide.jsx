@@ -12,7 +12,7 @@ const STEPS = [
   {
     number: "2",
     title: "Link them here",
-    body: "Open Link products, or import a CSV from the dashboard. Set the bookable window, blocked dates, which weekdays a rental can start or end, and the deposit. The date picker appears only on linked products.",
+    body: "Open Link products, or import a CSV from the dashboard. Set the bookable window, blocked dates, which weekdays a rental can start, and the deposit. The date picker appears only on linked products.",
   },
   {
     number: "3",
@@ -110,8 +110,8 @@ export default function GuidePage() {
                 days from today through 365 days from today.
               </s-list-item>
               <s-list-item>
-                Active weekdays decide which days a rental may start and which days it may end.
-                Uncheck a day to close it.
+                Active weekdays decide which days a rental may start. Saturday and Sunday are off by
+                default. A customer who picks a closed day is asked to select another day.
               </s-list-item>
               <s-list-item>
                 Deposit amount is a fixed refundable charge. Leave it at 0 to charge the deposit
@@ -144,6 +144,10 @@ export default function GuidePage() {
             <s-unordered-list>
               <s-list-item>All shows every booking, including how many days a return is late.</s-list-item>
               <s-list-item>
+                Every tab lists the newest order first. Search by order number, email, product,
+                size, status, or a date such as Jan 7.
+              </s-list-item>
+              <s-list-item>
                 Upcoming booking covers pending or confirmed rentals that start within the next 14
                 days, not including today.
               </s-list-item>
@@ -153,6 +157,10 @@ export default function GuidePage() {
               <s-list-item>Today’s pickups are confirmed rentals that end today.</s-list-item>
               <s-list-item>
                 Overdue returns are confirmed rentals whose end date has already passed.
+              </s-list-item>
+              <s-list-item>
+                Double booked lists rentals of the same product whose blocked days overlap. Cancel one
+                order or change its buffer to clear it.
               </s-list-item>
               <s-list-item>
                 A new order blocks the product for 5 days after the return date. Edit buffer
@@ -175,7 +183,8 @@ export default function GuidePage() {
             <s-unordered-list>
               <s-list-item>
                 The customer chooses a start date. Unavailable days are dates outside the window,
-                blocked dates, closed weekdays, and dates that are already fully booked.
+                blocked dates, and dates that are already fully booked. Picking a closed weekday
+                shows a message instead.
               </s-list-item>
               <s-list-item>
                 The block shows the rental length, the end date, and the refundable deposit before

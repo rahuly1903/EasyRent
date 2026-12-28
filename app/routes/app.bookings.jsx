@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   useLoaderData,
   useFetcher,
@@ -13,6 +13,7 @@ import { authenticate } from "../shopify.server";
 import { getOrCreateShop } from "../services/shop.server";
 import { listBookingsPage, overrideBufferForBooking } from "../services/booking.server";
 import { diffDaysUtc, todayUtc, toUtcMidnight } from "../lib/dates";
+import { SearchField } from "../components/polaris-controls";
 import { TabsBar } from "../components/TabsBar";
 
 const PAGE_SIZE = 10;
@@ -23,6 +24,7 @@ const TABS = [
   { value: "deliveries", label: "Today's deliveries" },
   { value: "pickups", label: "Today's pickups" },
   { value: "overdue", label: "Overdue returns" },
+  { value: "double", label: "Double booked" },
 ];
 
 const EMPTY_COPY = {
@@ -31,6 +33,7 @@ const EMPTY_COPY = {
   deliveries: "No deliveries today",
   pickups: "No pickups today",
   overdue: "No overdue returns",
+  double: "No double bookings",
 };
 
 export const loader = async ({ request }) => {
@@ -40,17 +43,21 @@ export const loader = async ({ request }) => {
   const tab = TABS.some((t) => t.value === url.searchParams.get("tab"))
     ? url.searchParams.get("tab")
     : "all";
+  const q = (url.searchParams.get("q") || "").trim();
   const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
   const result = await listBookingsPage({
     shopId: shop.id,
     tab,
+    q,
     page,
     pageSize: PAGE_SIZE,
   });
   const late = tab === "overdue" || tab === "all";
   return {
     tab,
+    q,
     rows: result.bookings.map((b) => presentBooking(b, { late })),
+    doubleCount: result.doubleCount,
     total: result.total,
     page: result.page,
     pageSize: result.pageSize,
@@ -108,7 +115,13 @@ function presentBooking(b, { late = false } = {}) {
     bufferAfter,
     daysLate,
     status: b.status || "pending",
+    clashLabel: clashLabel(b.clashes),
   };
+}
+
+function clashLabel(names) {
+  if (!names?.length) return "";
+  return `Same dates as ${[...new Set(names)].join(", ")}`;
 }
 
 function formatOrderName(name) {
@@ -169,6 +182,30 @@ export default function BookingsPage() {
     navigation.state === "loading" &&
     navigation.location?.pathname === location.pathname;
 
+  const [query, setQuery] = useState(data.q);
+  const sentQuery = useRef(data.q);
+
+  // Follow the URL on back or forward, but never overwrite what is being typed.
+  useEffect(() => {
+    if (data.q === sentQuery.current) return;
+    sentQuery.current = data.q;
+    setQuery(data.q);
+  }, [data.q]);
+
+  useEffect(() => {
+    const next = query.trim();
+    if (next === sentQuery.current) return undefined;
+    const handle = setTimeout(() => {
+      sentQuery.current = next;
+      const params = new URLSearchParams(searchParams);
+      if (next) params.set("q", next);
+      else params.delete("q");
+      params.set("page", "1");
+      setSearchParams(params);
+    }, 300);
+    return () => clearTimeout(handle);
+  }, [query, searchParams, setSearchParams]);
+
   function updateParams(updates) {
     const params = new URLSearchParams(searchParams);
     Object.entries(updates).forEach(([k, v]) => {
@@ -193,10 +230,23 @@ export default function BookingsPage() {
         </s-button>
         <s-section padding="none">
           <TabsBar
-            tabs={TABS}
+            tabs={TABS.map((tab) =>
+              tab.value === "double" && data.doubleCount
+                ? { ...tab, label: `${tab.label} (${data.doubleCount})` }
+                : tab,
+            )}
             activeTab={data.tab}
             onTabChange={(value) => updateParams({ tab: value, page: "1" })}
           />
+          <s-box padding="small-200 base base">
+            <SearchField
+              label="Search bookings"
+              labelAccessibilityVisibility="exclusive"
+              placeholder="Search by order number, email, product, size, status or date"
+              value={query}
+              onInput={(event) => setQuery(event.currentTarget.value)}
+            ></SearchField>
+          </s-box>
           <s-box overflow="hidden">
             {showTable ? (
               <>
@@ -230,7 +280,9 @@ export default function BookingsPage() {
             ) : (
               <s-box padding="large" background="subdued">
                 <s-stack padding="large" direction="inline" justifyContent="center">
-                  <s-heading>{EMPTY_COPY[data.tab] || "No bookings found"}</s-heading>
+                  <s-heading>
+                    {data.q ? "No bookings match that search" : EMPTY_COPY[data.tab] || "No bookings found"}
+                  </s-heading>
                 </s-stack>
               </s-box>
             )}
@@ -286,7 +338,15 @@ function BookingRow({ b }) {
         )}
       </s-table-cell>
       <s-table-cell>
-        <s-badge tone={statusTone(b.status)}>{statusLabel(b.status)}</s-badge>
+        <s-stack direction="block" gap="small-200">
+          <s-badge tone={statusTone(b.status)}>{statusLabel(b.status)}</s-badge>
+          {b.clashLabel ? (
+            <>
+              <s-badge tone="critical">Double booked</s-badge>
+              <s-text tone="critical">{b.clashLabel}</s-text>
+            </>
+          ) : null}
+        </s-stack>
       </s-table-cell>
       <s-table-cell>
         <s-button commandFor={modalId} command="--show" variant="secondary" icon="plus">

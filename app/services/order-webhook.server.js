@@ -4,6 +4,8 @@ const ORDER_QUERY = `#graphql
       id
       name
       email
+      cancelledAt
+      displayFinancialStatus
       customer {
         id
         defaultEmailAddress {
@@ -75,6 +77,7 @@ export function normalizeGraphqlOrder(order) {
     orderName: order.name || null,
     customerId: order.customer?.id || null,
     customerEmail: order.email || order.customer?.defaultEmailAddress?.emailAddress || null,
+    bookingStatus: bookingStatusFromOrder(order),
     lineItems: (order.lineItems?.nodes || []).map((li) => ({
       id: li.id || null,
       title: li.title || null,
@@ -96,8 +99,15 @@ export function mergeOrderSources(gqlOrder, restOrder) {
     orderName: gqlOrder.orderName || restOrder.orderName,
     customerId: gqlOrder.customerId || restOrder.customerId,
     customerEmail: gqlOrder.customerEmail || restOrder.customerEmail,
+    bookingStatus: gqlOrder.bookingStatus,
     lineItems: mergeLineItems(gqlOrder.lineItems, restOrder.lineItems),
   };
+}
+
+// A retried webhook can run after the order was paid or cancelled.
+function bookingStatusFromOrder(order) {
+  if (order.cancelledAt || order.displayFinancialStatus === "REFUNDED") return "cancelled";
+  return order.displayFinancialStatus === "PAID" ? "confirmed" : "pending";
 }
 
 function mergeLineItems(gqlItems, restItems) {

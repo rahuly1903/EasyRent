@@ -1,5 +1,5 @@
 import prisma from "../db.server";
-import { addDaysUtc, diffDaysUtc, todayUtc, toUtcMidnight } from "../lib/dates";
+import { addDaysUtc, diffDaysUtc, parseYmd, todayUtc, toUtcMidnight } from "../lib/dates";
 import { productRentableQuantity } from "../lib/rentable-quantity";
 import { canBook, computeBlockWindow, resolveBuffers } from "./availability.server";
 import { findUnit } from "./rental-unit.server";
@@ -29,6 +29,7 @@ export async function createBookingsFromOrder({
   let skipped = 0;
   let failed = 0;
   const syncedProducts = new Set();
+  const syncFailed = new Set();
 
   for (const li of items) {
     try {
@@ -72,6 +73,7 @@ export async function createBookingsFromOrder({
             continue;
           }
         } catch (e) {
+          syncFailed.add(li.productId);
           console.warn(`${log} product sync failed for ${li.productId}, using cached unit`, e);
         }
       }
@@ -87,6 +89,13 @@ export async function createBookingsFromOrder({
         lineItemId,
         customerId: order.customerId,
         customerEmail: order.customerEmail,
+        status: order.bookingStatus,
+      };
+      // An unknown product after a failed sync may still be a rental, so let Shopify retry.
+      const checkUnit = (result) => {
+        if (result.reason === "not-rental" && syncFailed.has(li.productId)) {
+          throw new Error(`Product ${li.productId} could not be synced`);
+        }
       };
 
       if (dates.length) {
@@ -96,6 +105,7 @@ export async function createBookingsFromOrder({
             duration: 1,
             startDate: date,
           });
+          checkUnit(result);
           if (result.skipped) {
             console.warn(`${log} skip line ${li.id}: ${result.reason || "not a rental"}`);
             skipped += 1;
@@ -116,6 +126,7 @@ export async function createBookingsFromOrder({
         duration,
         startDate: props.rentalStart,
       });
+      checkUnit(result);
 
       if (result.skipped) {
         console.warn(`${log} skip line ${li.id}: ${result.reason || "not a rental"}`);
@@ -150,14 +161,11 @@ export async function createBookingFromLineItem({
   lineItemId,
   customerId,
   customerEmail,
+  status = "pending",
 }) {
-  const startKey = toUtcMidnight(startDate);
-  if (orderId && lineItemId && startKey) {
-    const existing = await prisma.booking.findFirst({
-      where: { shopId, orderId, lineItemId, startDate: startKey },
-    });
-    if (existing) return { booking: existing, created: false };
-  }
+  const start = toUtcMidnight(startDate);
+  // Retrying cannot repair a bad date, so skip it instead of failing the webhook.
+  if (!start) return { created: false, skipped: true, reason: "invalid Rental Start" };
 
   const variantGid = toVariantGid(variantId);
   if (!variantGid) throw new Error(`Missing variant id for product ${productId}`);
@@ -168,8 +176,6 @@ export async function createBookingFromLineItem({
   }
   const settings = await getSettings(shopId);
   const days = Math.max(1, Number(duration) || 1);
-  const start = toUtcMidnight(startDate);
-  if (!start) throw new Error("Invalid startDate");
   const end = addDaysUtc(start, days - 1);
   const { before, after } = resolveBuffers(unit, settings);
   const { blockStart, blockEnd } = computeBlockWindow({
@@ -185,26 +191,77 @@ export async function createBookingFromLineItem({
     blockEnd,
     quantity: productRentableQuantity(unit.quantity),
   });
-  if (!ok) throw new Error(`Overbooking: unit ${unit.id} at capacity for ${start.toISOString()}`);
+  // The customer has already ordered, so record the booking and let the merchant sort out the clash.
+  if (!ok) {
+    console.warn(`[booking] double booking: order ${orderName || orderId} unit ${unit.id} from ${start.toISOString()}`);
+  }
 
-  const booking = await prisma.booking.create({
-    data: {
-      shopId,
-      rentalUnitId: unit.id,
-      variantId: variantGid,
-      orderId,
-      orderName,
-      lineItemId,
-      customerId,
-      customerEmail,
-      startDate: start,
-      endDate: end,
-      blockStart,
-      blockEnd,
-      status: "pending",
-    },
+  return prisma.$transaction(async (tx) => {
+    if (orderId && lineItemId) {
+      // Shopify can deliver the same webhook twice at once. Wait for the other copy, then look for its booking.
+      const key = `${shopId}|${orderId}|${lineItemId}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+      const existing = await tx.booking.findFirst({
+        where: { shopId, orderId, lineItemId, startDate: start },
+      });
+      if (existing) return { booking: existing, created: false };
+    }
+    const booking = await tx.booking.create({
+      data: {
+        shopId,
+        rentalUnitId: unit.id,
+        variantId: variantGid,
+        orderId,
+        orderName,
+        lineItemId,
+        customerId,
+        customerEmail,
+        startDate: start,
+        endDate: end,
+        blockStart,
+        blockEnd,
+        status,
+      },
+    });
+    return { booking, created: true };
   });
-  return { booking, created: true };
+}
+
+// Current and future bookings whose blocked days overlap another booking of the same product.
+// Returns a map of booking id to the order names it clashes with.
+export async function findDoubleBookings(shopId) {
+  const bookings = await prisma.booking.findMany({
+    where: { shopId, status: { not: "cancelled" }, blockEnd: { gte: todayUtc() } },
+    select: {
+      id: true,
+      orderName: true,
+      blockStart: true,
+      blockEnd: true,
+      rentalUnit: { select: { productId: true } },
+    },
+    orderBy: { blockStart: "asc" },
+  });
+  const byProduct = new Map();
+  for (const booking of bookings) {
+    const list = byProduct.get(booking.rentalUnit.productId) || [];
+    list.push(booking);
+    byProduct.set(booking.rentalUnit.productId, list);
+  }
+  const clashes = new Map();
+  const add = (booking, other) => {
+    const names = clashes.get(booking.id) || [];
+    names.push(other.orderName || "another booking");
+    clashes.set(booking.id, names);
+  };
+  for (const list of byProduct.values()) {
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length && list[j].blockStart <= list[i].blockEnd; j += 1) {
+        add(list[i], list[j]);
+        add(list[j], list[i]);
+      }
+    }
+  }
+  return clashes;
 }
 
 export async function setStatusByOrder(shopId, orderId, status) {
@@ -292,12 +349,61 @@ export function bookingListWhere(shopId, tab) {
   }
 }
 
-export async function listBookingsPage({ shopId, tab, page = 1, pageSize = 10 }) {
-  const where = bookingListWhere(shopId, tab);
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_DAY = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(\d{1,2})\b(?:,?\s+(20\d{2})\b)?/i;
+const ISO_DATE = /\b(\d{4}-\d{2}-\d{2})\b/;
+
+// Every word must match at least one field, so "1042 lehenga" narrows the list.
+export function bookingSearchWhere(query, today = todayUtc()) {
+  let text = String(query || "").trim();
+  const and = [];
+
+  const iso = ISO_DATE.exec(text);
+  const isoDate = parseYmd(iso?.[1]);
+  const named = isoDate ? null : MONTH_DAY.exec(text);
+  if (isoDate) {
+    and.push(onDates([isoDate]));
+    text = text.replace(iso[0], " ");
+  } else if (named) {
+    const month = MONTHS.indexOf(named[1].slice(0, 3).toLowerCase());
+    const thisYear = today.getUTCFullYear();
+    const years = named[3] ? [Number(named[3])] : [thisYear - 1, thisYear, thisYear + 1];
+    and.push(onDates(years.map((year) => new Date(Date.UTC(year, month, Number(named[2]))))));
+    text = text.replace(named[0], " ");
+  }
+
+  for (const word of text.split(/\s+/)) {
+    const term = word.replace(/^#/, "");
+    if (!term) continue;
+    const contains = { contains: term.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" };
+    const or = [
+      { orderName: contains },
+      { customerEmail: contains },
+      { status: contains },
+      { rentalUnit: { productTitle: contains } },
+      { rentalUnit: { variantTitle: contains } },
+    ];
+    // Shopify order ids are long. A short number is an order number, not part of an id.
+    if (/^\d{8,}$/.test(term)) or.push({ orderId: { endsWith: term } });
+    and.push({ OR: or });
+  }
+  return and.length ? { AND: and } : {};
+}
+
+function onDates(dates) {
+  return { OR: [{ startDate: { in: dates } }, { endDate: { in: dates } }] };
+}
+
+export async function listBookingsPage({ shopId, tab, q = "", page = 1, pageSize = 10 }) {
+  const clashes = await findDoubleBookings(shopId);
+  const where = {
+    ...bookingListWhere(shopId, tab),
+    ...(tab === "double" ? { id: { in: [...clashes.keys()] } } : {}),
+    ...bookingSearchWhere(q),
+  };
   const safePage = Math.max(1, Number(page) || 1);
   const take = Math.max(1, Number(pageSize) || 10);
-  const orderBy =
-    tab === "pickups" || tab === "overdue" ? { endDate: "asc" } : { startDate: "asc" };
+  const orderBy = [{ createdAt: "desc" }, { id: "desc" }];
   const [bookings, total] = await Promise.all([
     prisma.booking.findMany({
       where,
@@ -309,7 +415,8 @@ export async function listBookingsPage({ shopId, tab, page = 1, pageSize = 10 })
     prisma.booking.count({ where }),
   ]);
   return {
-    bookings,
+    bookings: bookings.map((booking) => ({ ...booking, clashes: clashes.get(booking.id) || [] })),
+    doubleCount: clashes.size,
     total,
     page: safePage,
     pageSize: take,

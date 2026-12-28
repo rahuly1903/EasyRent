@@ -512,6 +512,65 @@ async function writeMetafieldsForRows(admin, rows) {
   }
 }
 
+const syncingShops = new Set();
+
+// Pushes saved settings to the storefront for rows a migration changed. Safe to
+// call on every page load: it stops when nothing is pending and resumes after a restart.
+export async function syncPendingMetafields(admin, shopId) {
+  if (syncingShops.has(shopId)) return { synced: 0, failed: 0 };
+  syncingShops.add(shopId);
+  let synced = 0;
+  const failed = [];
+  try {
+    for (;;) {
+      const rows = await prisma.productRentalConfig.findMany({
+        where: { shopId, active: true, metafieldPending: true, id: { notIn: failed } },
+        orderBy: { id: "asc" },
+        take: METAFIELD_BATCH,
+      });
+      if (!rows.length) break;
+      let written = rows;
+      try {
+        await writeMetafieldsForRows(admin, rows.map(metafieldRow));
+      } catch (error) {
+        // One bad product rejects the whole batch, so retry them one at a time.
+        console.warn("[metafield sync] batch failed, retrying one by one", error);
+        written = [];
+        for (const row of rows) {
+          try {
+            await writeMetafieldsForRows(admin, [metafieldRow(row)]);
+            written.push(row);
+          } catch (rowError) {
+            failed.push(row.id);
+            console.error(`[metafield sync] ${row.productId} failed`, rowError);
+          }
+        }
+        if (!written.length) break;
+      }
+      // Match updatedAt so a save made during the write stays pending, and keep it unchanged for sorting.
+      const cleared = await prisma.$transaction(
+        written.map((row) =>
+          prisma.productRentalConfig.updateMany({
+            where: { id: row.id, updatedAt: row.updatedAt },
+            data: { metafieldPending: false, updatedAt: row.updatedAt },
+          }),
+        ),
+      );
+      synced += cleared.reduce((total, result) => total + result.count, 0);
+    }
+  } finally {
+    syncingShops.delete(shopId);
+  }
+  if (synced || failed.length) {
+    console.log(`[metafield sync] updated ${synced} product(s), ${failed.length} failed`);
+  }
+  return { synced, failed: failed.length };
+}
+
+function metafieldRow(row) {
+  return { productId: row.productId, settings: row };
+}
+
 async function writeMetafields(admin, productIds, settings) {
   const value = JSON.stringify(metafieldPayload(settings));
   for (let i = 0; i < productIds.length; i += METAFIELD_BATCH) {

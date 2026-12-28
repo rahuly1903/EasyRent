@@ -7,6 +7,7 @@
     "unavailable": "Grey dates are unavailable because they overlap an existing booking.",
     "all_available": "All dates available",
     "overlap_error": "This rental includes a date that is not available. Choose another start date.",
+    "weekday_error": "{{days}} not available for delivery. Select another day.",
     "availability_error": "Could not check availability. Try again.",
     "cta": "Rent now",
     "duration_label": "Duration",

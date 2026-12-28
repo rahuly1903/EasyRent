@@ -3,7 +3,9 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { authenticate } from "../shopify.server";
 import { ensureRentableQuantityDefinition } from "../services/metafield-definition.server";
+import { syncPendingMetafields } from "../services/rental-config.server";
 import { ensureRentalDepositSetup } from "../services/rental-deposit.server";
+import { getOrCreateShop } from "../services/shop.server";
 
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
@@ -13,6 +15,11 @@ export const loader = async ({ request }) => {
   ensureRentalDepositSetup(admin, session.shop).catch((e) => {
     console.error("[app] rental deposit setup", e);
   });
+  getOrCreateShop(session.shop)
+    .then((shop) => syncPendingMetafields(admin, shop.id))
+    .catch((e) => {
+      console.error("[app] metafield sync", e);
+    });
 
   // eslint-disable-next-line no-undef
   return { apiKey: process.env.SHOPIFY_API_KEY || "" };

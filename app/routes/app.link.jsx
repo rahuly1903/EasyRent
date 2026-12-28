@@ -19,7 +19,7 @@ import { Checkbox, ClickButton, NumberField } from "../components/polaris-contro
 const MAX_PRODUCTS = 50;
 const labelColumns = "@container (inline-size > 600px) 220px 1fr, 1fr";
 const productRowColumns = "@container (inline-size > 500px) auto 1fr, 1fr";
-const weekdayColumns = "@container (inline-size > 480px) 140px 1fr 1fr, 100px 1fr 1fr";
+const weekdayColumns = "@container (inline-size > 480px) 140px 1fr, 100px 1fr";
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
@@ -142,12 +142,12 @@ export default function LinkPage() {
     setForm((current) => ({ ...current, ...patch }));
   }
 
-  function updateWeekday(day, key, checked) {
+  function updateWeekday(day, checked) {
     setForm((current) => ({
       ...current,
       weekdays: {
         ...current.weekdays,
-        [day]: { ...current.weekdays[day], [key]: checked },
+        [day]: { start: checked },
       },
     }));
   }
@@ -290,12 +290,7 @@ export default function LinkPage() {
                           <Checkbox
                             label="Start"
                             checked={form.weekdays[day]?.start !== false}
-                            onChange={(event) => updateWeekday(day, "start", fieldChecked(event))}
-                          ></Checkbox>
-                          <Checkbox
-                            label="End"
-                            checked={form.weekdays[day]?.end !== false}
-                            onChange={(event) => updateWeekday(day, "end", fieldChecked(event))}
+                            onChange={(event) => updateWeekday(day, fieldChecked(event))}
                           ></Checkbox>
                         </s-grid>
                       ))}

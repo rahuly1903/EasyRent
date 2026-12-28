@@ -73,6 +73,8 @@ model ProductRentalConfig {
   durationLabels    Json
   stock             Int      @default(1)
   active            Boolean  @default(true)
+  // True when the storefront metafield still has to be rewritten from this row.
+  metafieldPending  Boolean  @default(false)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
